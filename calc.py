@@ -147,12 +147,21 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             btn.connect("clicked", self.on_button_clicked, label)
             grid.attach(btn, col, row, 1, 1)
 
+        self.history_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.history_panel.set_size_request(170, -1)
+
+        clear_hist_btn = Gtk.Button(label="Clear History")
+        clear_hist_btn.connect("clicked", self.on_clear_history)
+        self.history_panel.pack_start(clear_hist_btn, False, False, 0)
+
         self.history_scroller = Gtk.ScrolledWindow()
-        self.history_scroller.set_size_request(150, -1)
+        self.history_scroller.set_vexpand(True)
         self.history_listbox = Gtk.ListBox()
         self.history_listbox.connect("row-activated", self.on_history_activated)
         self.history_scroller.add(self.history_listbox)
-        root.pack2(self.history_scroller, resize=False, shrink=True)
+        self.history_panel.pack_start(self.history_scroller, True, True, 0)
+
+        root.pack2(self.history_panel, resize=False, shrink=True)
 
         self.connect("key-press-event", self.on_window_key_press)
 
@@ -213,8 +222,14 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             self.history_listbox.add(lbl)
         self.history_listbox.show_all()
 
+    def on_clear_history(self, _btn):
+        self.history.clear()
+        self.refresh_history()
+        self.save_state()
+        self.focus_entry()
+
     def on_history_toggled(self, btn):
-        self.history_scroller.set_visible(btn.get_active())
+        self.history_panel.set_visible(btn.get_active())
         self.focus_entry()
 
     def on_history_activated(self, _box, row):
@@ -300,9 +315,9 @@ class CalculatorApp(Gtk.Application):
 
     def do_activate(self):
         win = self.props.active_window or CalculatorWindow(self)
-        win.history_scroller.set_visible(False)
+        win.history_panel.set_visible(False)
         win.show_all()
-        win.history_scroller.set_visible(False)
+        win.history_panel.set_visible(False)
         win.clear_input()
 
 
