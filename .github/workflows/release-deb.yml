@@ -15,10 +15,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install packaging tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y dpkg-deb
+      - name: Verify dpkg-deb
+        run: dpkg-deb --version
 
       - name: Build .deb package
         run: |
