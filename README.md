@@ -1,0 +1,65 @@
+# Ward Calc
+
+A lightweight GTK 3 desktop calculator for Debian Linux written in Python.
+
+## Features
+- Theme switcher: **Follow System**, **Light Mode**, and **Dark Mode** (with CSS fallback for themes without a dark variant)
+- Toggleable **History** panel holding up to 15 calculations
+- **Settings** gear with a **Remember history between runs** toggle (off by default)
+- Auto-focus on the input box so you can mix typing and button clicks, plus `Enter` to calculate and `Escape` to clear
+
+## Dependencies
+```bash
+sudo apt update && sudo apt install -y python3-gi gir1.2-gtk-3.0
+```
+
+## Install (from a GitHub Release .deb)
+1. Download the latest ward-calc_*_all.deb from the **Releases** page.
+2. Install it:
+```bash
+sudo apt install -y ./ward-calc_*_all.deb
+```
+
+## Build & Install from Source
+```bash
+git clone https://github.com/<your-username>/ward-calc.git
+cd ward-calc
+
+PKG_DIR=/tmp/ward-calc_1.0.0_all
+rm -rf "$PKG_DIR"
+mkdir -p "$PKG_DIR/DEBIAN" "$PKG_DIR/usr/bin" "$PKG_DIR/usr/share/applications"
+
+cp calc.py "$PKG_DIR/usr/bin/ward-calc"
+chmod 755 "$PKG_DIR/usr/bin/ward-calc"
+
+cat <<CONTROL > "$PKG_DIR/DEBIAN/control"
+Package: ward-calc
+Version: 1.0.0
+Section: utils
+Priority: optional
+Architecture: all
+Depends: python3, python3-gi, gir1.2-gtk-3.0
+Maintainer: John Ward <john@example.invalid>
+Description: GTK 3 desktop calculator with theme toggle and 15-item history
+CONTROL
+
+cat <<DESKTOP > "$PKG_DIR/usr/share/applications/ward-calc.desktop"
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Comment=GTK 3 calculator with light/dark mode and 15-item history
+Exec=/usr/bin/ward-calc
+Icon=accessories-calculator
+Terminal=false
+Categories=Utility;Calculator;
+StartupNotify=true
+DESKTOP
+
+dpkg-deb --build --root-owner-group "$PKG_DIR"
+sudo apt install -y "${PKG_DIR}.deb"
+```
+
+## Uninstall
+```bash
+sudo apt remove ward-calc
+```
