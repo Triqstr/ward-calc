@@ -1,0 +1,67 @@
+name: Build and Release .deb
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-deb
+
+      - name: Build .deb package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG_NAME="ward-calc"
+          ARCH="all"
+          PKG_DIR="/tmp/${PKG_NAME}_${VERSION}_${ARCH}"
+
+          rm -rf "$PKG_DIR"
+          mkdir -p "$PKG_DIR/DEBIAN" "$PKG_DIR/usr/bin" "$PKG_DIR/usr/share/applications"
+
+          cp calc.py "$PKG_DIR/usr/bin/ward-calc"
+          chmod 755 "$PKG_DIR/usr/bin/ward-calc"
+
+          cat <<CONTROL > "$PKG_DIR/DEBIAN/control"
+          Package: ${PKG_NAME}
+          Version: ${VERSION}
+          Section: utils
+          Priority: optional
+          Architecture: ${ARCH}
+          Depends: python3, python3-gi, gir1.2-gtk-3.0
+          Maintainer: John Ward <john@example.invalid>
+          Description: GTK 3 desktop calculator with theme toggle and 15-item history
+          CONTROL
+
+          cat <<DESKTOP > "$PKG_DIR/usr/share/applications/ward-calc.desktop"
+          [Desktop Entry]
+          Type=Application
+          Name=Calculator
+          Comment=GTK 3 calculator with light/dark mode and 15-item history
+          Exec=/usr/bin/ward-calc
+          Icon=accessories-calculator
+          Terminal=false
+          Categories=Utility;Calculator;
+          StartupNotify=true
+          DESKTOP
+
+          dpkg-deb --build --root-owner-group "$PKG_DIR"
+          mkdir -p dist
+          mv "${PKG_DIR}.deb" "dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
+
+      - name: Upload .deb to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb
