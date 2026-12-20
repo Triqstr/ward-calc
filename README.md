@@ -66,3 +66,13 @@ sudo apt remove ward-calc
 
 ## License
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
+## Installation
+
+Download the latest `ward-calc_*_all.deb` package from [Releases](https://github.com/Triqstr/ward-calc/releases) into `~/Downloads`, then install it:
+
+```bash
+sudo apt install -y ~/Downloads/ward-calc_*_all.deb
+```
+
+Or double-click the `.deb` file in `~/Downloads` to open it with your desktop package installer.
