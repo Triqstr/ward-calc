@@ -5,413 +5,306 @@ import operator
 from pathlib import Path
 import gi
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Gdk
+from gi.repository import Gdk, GLib, Gtk
 
+CONFIG_PATH = Path.home() / ".config" / "ward-calc" / "state.json"
 MAX_HISTORY = 15
-CONFIG_FILE = Path.home() / ".config" / "ward-calc" / "state.json"
 
-OPERATORS = {
+BIN_OPS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
     ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
     ast.Pow: operator.pow,
-    ast.USub: operator.neg,
+}
+UNARY_OPS = {
     ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
 }
 
 
-def safe_eval(expr: str):
-    expr = expr.replace("×", "*").replace("÷", "/").replace("−", "-")
-    tree = ast.parse(expr, mode="eval")
+def format_number(value: float | int) -> str:
+    if isinstance(value, float):
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:.12g}"
+    return str(value)
+
+
+def safe_eval(expr: str) -> str:
+    cleaned = expr.replace("^", "**").replace("×", "*").replace("÷", "/")
+    tree = ast.parse(cleaned, mode="eval")
 
     def _eval(node):
         if isinstance(node, ast.Expression):
             return _eval(node.body)
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
             return node.value
-        if isinstance(node, ast.BinOp) and type(node.op) in OPERATORS:
-            return OPERATORS[type(node.op)](_eval(node.left), _eval(node.right))
-        if isinstance(node, ast.UnaryOp) and type(node.op) in OPERATORS:
-            return OPERATORS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in UNARY_OPS:
+            return UNARY_OPS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in BIN_OPS:
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0:
+                raise ZeroDivisionError("Division by zero")
+            return BIN_OPS[type(node.op)](left, right)
         raise ValueError("Unsupported expression")
 
-    result = _eval(tree)
-    if isinstance(result, float) and result.is_integer():
-        return str(int(result))
-    text = f"{result:.10f}"
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return text or "0"
+    return format_number(_eval(tree))
 
 
-class Calculator(Gtk.Window):
-    def __init__(self):
-        super().__init__(title="Calculator")
-        self.set_default_size(340, 560)
+class CalculatorWindow(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Calculator")
+        self.set_default_size(420, 480)
         self.set_border_width(8)
-        self.set_resizable(False)
 
-        self.history = []  # List of (expr, result), newest last, max 15
-        self.current_theme_mode = "system"
-        self.remember_history = False
-        self.load_state()
-
-        self.settings = Gtk.Settings.get_default()
-        self.default_theme = self.settings.get_property("gtk-theme-name") or "Adwaita"
-        self.default_prefer_dark = bool(
-            self.settings.get_property("gtk-application-prefer-dark-theme")
-        )
-
-        # Base widget sizing CSS
-        self.base_css = Gtk.CssProvider()
-        self.base_css.load_from_data(
-            b"""
-            entry { font-size: 26px; padding: 12px; font-weight: bold; }
-            button { font-size: 16px; min-height: 44px; min-width: 56px; }
-            .history-header { font-weight: bold; font-size: 12px; }
-            """
-        )
+        self.state = self.load_state()
+        self.history = list(self.state["history"]) if self.state["remember_history"] else []
+        self.css_provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(),
-            self.base_css,
+            self.css_provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
 
-        # Fallback palette CSS for themes that ignore dark/light hints
-        self.mode_css = Gtk.CssProvider()
-        Gtk.StyleContext.add_provider_for_screen(
-            Gdk.Screen.get_default(),
-            self.mode_css,
-            Gtk.STYLE_PROVIDER_PRIORITY_USER,
-        )
+        self.build_ui()
+        self.apply_theme(self.state["theme"])
+        self.refresh_history()
+        self.clear_input()
 
-        # HeaderBar with History toggle, Settings gear, and Theme switcher
-        header = Gtk.HeaderBar()
-        header.set_show_close_button(True)
-        header.props.title = "Calculator"
+    def load_state(self) -> dict:
+        default = {"theme": "system", "remember_history": False, "history": []}
+        try:
+            data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            theme = data.get("theme", "system")
+            if theme not in ("system", "light", "dark"):
+                theme = "system"
+            remember = bool(data.get("remember_history", False))
+            hist = data.get("history", [])
+            if not isinstance(hist, list):
+                hist = []
+            return {
+                "theme": theme,
+                "remember_history": remember,
+                "history": [str(item) for item in hist[:MAX_HISTORY]],
+            }
+        except Exception:
+            return default
+
+    def save_state(self):
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "theme": self.state["theme"],
+            "remember_history": self.state["remember_history"],
+            "history": self.history[:MAX_HISTORY] if self.state["remember_history"] else [],
+        }
+        CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def build_ui(self):
+        header = Gtk.HeaderBar(title="Calculator", show_close_button=True)
         self.set_titlebar(header)
 
-        history_toggle = Gtk.ToggleButton()
-        history_toggle.set_active(True)
-        history_toggle.add(
-            Gtk.Image.new_from_icon_name(
-                "document-open-recent-symbolic", Gtk.IconSize.BUTTON
-            )
-        )
-        history_toggle.set_tooltip_text("Toggle History")
-        history_toggle.connect("toggled", self.on_toggle_history)
-        header.pack_start(history_toggle)
+        self.history_toggle = Gtk.ToggleButton(label="History")
+        self.history_toggle.connect("toggled", self.on_history_toggled)
+        header.pack_end(self.history_toggle)
 
-        settings_button = Gtk.MenuButton()
-        settings_button.add(
-            Gtk.Image.new_from_icon_name(
-                "emblem-system-symbolic", Gtk.IconSize.BUTTON
-            )
-        )
-        settings_button.set_tooltip_text("Settings")
-        header.pack_end(settings_button)
+        gear_btn = Gtk.MenuButton()
+        gear_btn.set_image(Gtk.Image.new_from_icon_name("emblem-system-symbolic", Gtk.IconSize.BUTTON))
+        gear_btn.set_popover(self.build_settings_popover())
+        header.pack_end(gear_btn)
 
-        settings_popover = Gtk.Popover()
-        settings_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        settings_box.set_border_width(12)
+        root = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.add(root)
 
-        settings_title = Gtk.Label(label="Settings")
-        settings_title.set_xalign(0.0)
-        settings_title.get_style_context().add_class("history-header")
-        settings_box.pack_start(settings_title, False, False, 0)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        left.set_margin_end(6)
+        root.pack1(left, resize=True, shrink=False)
 
-        remember_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        remember_label = Gtk.Label(label="Remember history between runs")
-        remember_label.set_xalign(0.0)
-        self.remember_switch = Gtk.Switch()
-        self.remember_switch.set_active(self.remember_history)
-        self.remember_switch.connect("notify::active", self.on_remember_history_toggled)
-        remember_row.pack_start(remember_label, True, True, 0)
-        remember_row.pack_end(self.remember_switch, False, False, 0)
-        settings_box.pack_start(remember_row, False, False, 0)
+        self.entry = Gtk.Entry()
+        self.entry.set_alignment(1.0)
+        self.entry.set_placeholder_text("")
+        self.entry.connect("activate", self.on_evaluate)
+        self.entry.connect("key-press-event", self.on_entry_key_press)
+        left.pack_start(self.entry, False, False, 0)
 
-        settings_box.show_all()
-        settings_popover.add(settings_box)
-        settings_button.set_popover(settings_popover)
-
-        menu_button = Gtk.MenuButton()
-        menu_button.add(
-            Gtk.Image.new_from_icon_name(
-                "preferences-desktop-theme-symbolic", Gtk.IconSize.BUTTON
-            )
-        )
-        menu_button.set_tooltip_text("Theme")
-        header.pack_end(menu_button)
-
-        popover = Gtk.Popover()
-        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        pop_box.set_border_width(10)
-
-        self.theme_buttons = {}
-        for label, mode in [
-            ("Follow System", "system"),
-            ("Light Mode", "light"),
-            ("Dark Mode", "dark"),
-        ]:
-            btn = Gtk.ModelButton(text=label)
-            btn.connect("clicked", lambda _, m=mode: self.set_theme(m, save=True))
-            pop_box.pack_start(btn, False, False, 0)
-            self.theme_buttons[mode] = btn
-
-        pop_box.show_all()
-        popover.add(pop_box)
-        menu_button.set_popover(popover)
-
-        # Main vertical layout
-        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.add(vbox)
-
-        # History panel (up to 15 items)
-        self.history_frame = Gtk.Frame()
-        self.history_frame.set_shadow_type(Gtk.ShadowType.IN)
-        history_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        history_vbox.set_border_width(6)
-
-        hist_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        hist_label = Gtk.Label(label="History (max 15)")
-        hist_label.set_xalign(0.0)
-        hist_label.get_style_context().add_class("history-header")
-        hist_top.pack_start(hist_label, True, True, 0)
-
-        clear_hist_btn = Gtk.Button(label="Clear")
-        clear_hist_btn.set_relief(Gtk.ReliefStyle.NONE)
-        clear_hist_btn.connect("clicked", self.on_clear_history)
-        hist_top.pack_end(clear_hist_btn, False, False, 0)
-        history_vbox.pack_start(hist_top, False, False, 0)
-
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_min_content_height(130)
-
-        self.history_listbox = Gtk.ListBox()
-        self.history_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
-        self.history_listbox.connect("row-activated", self.on_history_row_activated)
-        scroller.add(self.history_listbox)
-        history_vbox.pack_start(scroller, True, True, 0)
-
-        self.history_frame.add(history_vbox)
-        vbox.pack_start(self.history_frame, False, True, 0)
-
-        # Display entry
-        self.display = Gtk.Entry()
-        self.display.set_alignment(1.0)
-        self.display.set_editable(True)
-        self.display.set_text("")
-        self.display.connect("activate", lambda _: self.calculate())
-        vbox.pack_start(self.display, False, False, 0)
-
-        # Button grid
-        grid = Gtk.Grid(row_spacing=6, column_spacing=6)
-        grid.set_row_homogeneous(True)
-        grid.set_column_homogeneous(True)
-        vbox.pack_start(grid, True, True, 0)
+        grid = Gtk.Grid(row_spacing=6, column_spacing=6, row_homogeneous=True, column_homogeneous=True)
+        left.pack_start(grid, True, True, 0)
 
         buttons = [
-            ("C", 0, 0), ("(", 0, 1), (")", 0, 2), ("÷", 0, 3),
-            ("7", 1, 0), ("8", 1, 1), ("9", 1, 2), ("×", 1, 3),
-            ("4", 2, 0), ("5", 2, 1), ("6", 2, 2), ("−", 2, 3),
-            ("1", 3, 0), ("2", 3, 1), ("3", 3, 2), ("+", 3, 3),
-            ("0", 4, 0), (".", 4, 1), ("⌫", 4, 2), ("=", 4, 3),
+            ("C", 0, 0), ("(", 1, 0), (")", 2, 0), ("/", 3, 0),
+            ("7", 0, 1), ("8", 1, 1), ("9", 2, 1), ("*", 3, 1),
+            ("4", 0, 2), ("5", 1, 2), ("6", 2, 2), ("-", 3, 2),
+            ("1", 0, 3), ("2", 1, 3), ("3", 2, 3), ("+", 3, 3),
+            ("0", 0, 4), (".", 1, 4), ("⌫", 2, 4), ("=", 3, 4),
         ]
-
-        for label, row, col in buttons:
+        for label, col, row in buttons:
             btn = Gtk.Button(label=label)
-            if label == "=":
-                btn.get_style_context().add_class("suggested-action")
-            elif label == "C":
-                btn.get_style_context().add_class("destructive-action")
             btn.connect("clicked", self.on_button_clicked, label)
             grid.attach(btn, col, row, 1, 1)
 
-        # Global key handler (Escape to clear)
-        self.connect("key-press-event", self.on_key_press)
+        self.history_scroller = Gtk.ScrolledWindow()
+        self.history_scroller.set_size_request(150, -1)
+        self.history_listbox = Gtk.ListBox()
+        self.history_listbox.connect("row-activated", self.on_history_activated)
+        self.history_scroller.add(self.history_listbox)
+        root.pack2(self.history_scroller, resize=False, shrink=True)
 
-        # Apply saved state
-        self.refresh_history_ui()
-        self.set_theme(self.current_theme_mode, save=False)
-        self.focus_display()
+        self.connect("key-press-event", self.on_window_key_press)
 
-    def load_state(self):
-        try:
-            if CONFIG_FILE.exists():
-                data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-                theme = data.get("theme", "system")
-                if theme in ("system", "light", "dark"):
-                    self.current_theme_mode = theme
-                self.remember_history = bool(data.get("remember_history", False))
-                if self.remember_history:
-                    raw_hist = data.get("history", [])
-                    if isinstance(raw_hist, list):
-                        self.history = [
-                            (str(item[0]), str(item[1]))
-                            for item in raw_hist[-MAX_HISTORY:]
-                            if isinstance(item, (list, tuple)) and len(item) == 2
-                        ]
-        except Exception:
-            pass
+    def build_settings_popover(self) -> Gtk.Popover:
+        pop = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_border_width(10)
 
-    def save_state(self):
-        try:
-            CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            data = {
-                "theme": self.current_theme_mode,
-                "remember_history": self.remember_history,
-                "history": self.history[-MAX_HISTORY:] if self.remember_history else [],
-            }
-            CONFIG_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+        box.pack_start(Gtk.Label(label="Theme", xalign=0), False, False, 0)
+        theme_combo = Gtk.ComboBoxText()
+        themes = [("system", "Follow System"), ("light", "Light Mode"), ("dark", "Dark Mode")]
+        for key, label in themes:
+            theme_combo.append(key, label)
+        theme_combo.set_active_id(self.state["theme"])
+        theme_combo.connect("changed", self.on_theme_changed)
+        box.pack_start(theme_combo, False, False, 0)
 
-    def on_remember_history_toggled(self, switch, _pspec):
-        self.remember_history = switch.get_active()
+        remember_switch = Gtk.CheckButton(label="Remember history between runs")
+        remember_switch.set_active(self.state["remember_history"])
+        remember_switch.connect("toggled", self.on_remember_toggled)
+        box.pack_start(remember_switch, False, False, 0)
+
+        pop.add(box)
+        box.show_all()
+        return pop
+
+    def apply_theme(self, mode: str):
+        settings = Gtk.Settings.get_default()
+        if mode == "dark":
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+            css = b"window, entry, button, list { background-color: #1e1e22; color: #f1f1f4; }"
+        elif mode == "light":
+            settings.set_property("gtk-application-prefer-dark-theme", False)
+            css = b"window, entry, button, list { background-color: #f6f7f9; color: #16181d; }"
+        else:
+            settings.set_property("gtk-application-prefer-dark-theme", False)
+            css = b""
+        self.css_provider.load_from_data(css)
+
+    def clear_input(self):
+        self.entry.set_text("")
+        self.entry.set_position(-1)
+        GLib.idle_add(self.focus_entry)
+
+    def focus_entry(self):
+        self.entry.grab_focus()
+        return False
+
+    def refresh_history(self):
+        for row in self.history_listbox.get_children():
+            self.history_listbox.remove(row)
+        for item in self.history[:MAX_HISTORY]:
+            lbl = Gtk.Label(label=item, xalign=1.0)
+            lbl.set_margin_top(4)
+            lbl.set_margin_bottom(4)
+            lbl.set_margin_start(6)
+            lbl.set_margin_end(6)
+            self.history_listbox.add(lbl)
+        self.history_listbox.show_all()
+
+    def on_history_toggled(self, btn):
+        self.history_scroller.set_visible(btn.get_active())
+        self.focus_entry()
+
+    def on_history_activated(self, _box, row):
+        lbl = row.get_child()
+        if lbl and "=" in lbl.get_text():
+            result = lbl.get_text().split("=", 1)[1].strip()
+            self.entry.set_text(result)
+            self.entry.set_position(-1)
+            self.focus_entry()
+
+    def on_theme_changed(self, combo):
+        mode = combo.get_active_id() or "system"
+        self.state["theme"] = mode
+        self.apply_theme(mode)
         self.save_state()
-        self.focus_display()
+        self.focus_entry()
 
-    def focus_display(self):
-        self.display.grab_focus()
-        self.display.set_position(-1)
+    def on_remember_toggled(self, btn):
+        self.state["remember_history"] = btn.get_active()
+        if not self.state["remember_history"]:
+            self.history.clear()
+            self.refresh_history()
+        self.save_state()
+        self.focus_entry()
 
-    def on_key_press(self, _widget, event):
+    def on_button_clicked(self, _btn, label: str):
+        if label == "C":
+            self.clear_input()
+            return
+        if label == "⌫":
+            text = self.entry.get_text()
+            self.entry.set_text(text[:-1])
+            self.entry.set_position(-1)
+            self.focus_entry()
+            return
+        if label == "=":
+            self.on_evaluate(self.entry)
+            return
+        self.entry.set_text(self.entry.get_text() + label)
+        self.entry.set_position(-1)
+        self.focus_entry()
+
+    def on_evaluate(self, _entry):
+        expr = self.entry.get_text().strip()
+        if not expr:
+            self.clear_input()
+            return
+        try:
+            result = safe_eval(expr)
+        except Exception:
+            self.entry.set_text("Error")
+            self.entry.set_position(-1)
+            self.focus_entry()
+            return
+
+        record = f"{expr} = {result}"
+        self.history.insert(0, record)
+        del self.history[MAX_HISTORY:]
+        self.refresh_history()
+        if self.state["remember_history"]:
+            self.save_state()
+
+        self.entry.set_text(result)
+        self.entry.set_position(-1)
+        self.focus_entry()
+
+    def on_entry_key_press(self, _entry, event):
         if event.keyval == Gdk.KEY_Escape:
-            self.display.set_text("")
-            self.focus_display()
+            self.clear_input()
             return True
         return False
 
-    def _resolve_theme_name(self, want_dark: bool) -> str:
-        base = self.default_theme
-        if base.endswith("-dark"):
-            base_light = base[:-5]
-            base_dark = base
-        else:
-            base_light = base
-            base_dark = f"{base}-dark"
-        return base_dark if want_dark else base_light
+    def on_window_key_press(self, _win, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.clear_input()
+            return True
+        return False
 
-    def set_theme(self, mode, save=True):
-        self.current_theme_mode = mode
 
-        if mode == "system":
-            want_dark = self.default_prefer_dark
-            theme_name = self.default_theme
-            fallback_css = b""
-        elif mode == "dark":
-            want_dark = True
-            theme_name = self._resolve_theme_name(True)
-            fallback_css = b"""
-            window, popover, .background { background-color: #1e1f22; color: #e6e7ea; }
-            entry, list, row { background-color: #2b2d31; color: #f2f3f5; border-color: #3f4147; }
-            button { background-image: none; background-color: #32343a; color: #e6e7ea; border-color: #4a4d55; }
-            button:hover { background-color: #3e4149; }
-            button.suggested-action { background-color: #2563eb; color: #ffffff; }
-            button.destructive-action { background-color: #b91c1c; color: #ffffff; }
-            """
-        else:  # "light"
-            want_dark = False
-            theme_name = self._resolve_theme_name(False)
-            fallback_css = b"""
-            window, popover, .background { background-color: #f6f7f9; color: #1c1e21; }
-            entry, list, row { background-color: #ffffff; color: #1c1e21; border-color: #d0d5dd; }
-            button { background-image: none; background-color: #ffffff; color: #1c1e21; border-color: #cbd5e1; }
-            button:hover { background-color: #e2e8f0; }
-            button.suggested-action { background-color: #2563eb; color: #ffffff; }
-            button.destructive-action { background-color: #dc2626; color: #ffffff; }
-            """
+class CalculatorApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.triqstr.wardcalc")
 
-        self.settings.set_property("gtk-theme-name", theme_name)
-        self.settings.set_property("gtk-application-prefer-dark-theme", want_dark)
-        self.mode_css.load_from_data(fallback_css)
-
-        for m, btn in self.theme_buttons.items():
-            btn.set_property("active", m == mode)
-
-        if save:
-            self.save_state()
-        self.focus_display()
-
-    def on_toggle_history(self, toggle_btn):
-        self.history_frame.set_visible(toggle_btn.get_active())
-        self.focus_display()
-
-    def on_clear_history(self, _btn):
-        self.history.clear()
-        self.refresh_history_ui()
-        self.save_state()
-        self.focus_display()
-
-    def refresh_history_ui(self):
-        for child in self.history_listbox.get_children():
-            self.history_listbox.remove(child)
-
-        # Show most recent entry at the top
-        for expr, result in reversed(self.history):
-            row = Gtk.ListBoxRow()
-            row.result_value = result
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            box.set_border_width(4)
-
-            expr_lbl = Gtk.Label(label=expr)
-            expr_lbl.set_xalign(1.0)
-            expr_lbl.get_style_context().add_class("dim-label")
-
-            res_lbl = Gtk.Label(label=f"= {result}")
-            res_lbl.set_xalign(1.0)
-
-            box.pack_start(expr_lbl, False, False, 0)
-            box.pack_start(res_lbl, False, False, 0)
-            row.add(box)
-            row.show_all()
-            self.history_listbox.add(row)
-
-    def on_history_row_activated(self, _listbox, row):
-        if hasattr(row, "result_value"):
-            self.display.set_text(row.result_value)
-            self.focus_display()
-
-    def record_history(self, expr: str, result: str):
-        self.history.append((expr, result))
-        if len(self.history) > MAX_HISTORY:
-            self.history = self.history[-MAX_HISTORY:]
-        self.refresh_history_ui()
-        if self.remember_history:
-            self.save_state()
-
-    def on_button_clicked(self, _, label):
-        current = self.display.get_text()
-        if label == "C":
-            self.display.set_text("")
-        elif label == "⌫":
-            new_text = current[:-1] if len(current) > 1 else ""
-            self.display.set_text(new_text)
-        elif label == "=":
-            self.calculate()
-        else:
-            if current in ("Error",) and label not in (".", "+", "−", "×", "÷"):
-                self.display.set_text(label)
-            else:
-                self.display.set_text(current + label)
-        self.focus_display()
-
-    def calculate(self):
-        expr = self.display.get_text().strip()
-        try:
-            result = safe_eval(expr)
-            self.display.set_text(result)
-            self.record_history(expr, result)
-        except Exception:
-            self.display.set_text("Error")
-        self.focus_display()
+    def do_activate(self):
+        win = self.props.active_window or CalculatorWindow(self)
+        win.history_scroller.set_visible(False)
+        win.show_all()
+        win.history_scroller.set_visible(False)
+        win.clear_input()
 
 
 if __name__ == "__main__":
-    win = Calculator()
-    win.connect("destroy", Gtk.main_quit)
-    win.show_all()
-    Gtk.main()
+    CalculatorApp().run()
