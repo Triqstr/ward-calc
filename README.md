@@ -17,7 +17,7 @@ sudo apt update && sudo apt install -y python3-gi gir1.2-gtk-3.0
 1. Download the latest ward-calc_*_all.deb from the **Releases** page.
 2. Install it:
 ```bash
-sudo apt install -y ./ward-calc_*_all.deb
+sudo apt install -y ~/Downloads/ward-calc_1.0.1_all.deb
 ```
 
 ## Build & Install from Source
