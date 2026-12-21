@@ -429,3 +429,167 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception:
                 self.set_update_status("Could not open browser automatically.")
+    def apply_styles(self):
+        mode = self.state["theme"]
+        settings = Gtk.Settings.get_default()
+        if mode == "dark":
+            settings.set_property("gtk-application-prefer-dark-theme", True)
+            theme_css = "window, entry, button, list { background-color: #1e1e22; color: #f1f1f4; }"
+        elif mode == "light":
+            settings.set_property("gtk-application-prefer-dark-theme", False)
+            theme_css = "window, entry, button, list { background-color: #f6f7f9; color: #16181d; }"
+        else:
+            settings.set_property("gtk-application-prefer-dark-theme", False)
+            theme_css = ""
+
+        disp_size = self.state["display_font_size"]
+        btn_size = self.state["button_font_size"]
+        font_css = (
+            f"entry.calc-display {{ font-size: {disp_size}px; }} "
+            f"button.calc-button {{ font-size: {btn_size}px; }}"
+        )
+        css = f"{theme_css} {font_css}".strip().encode("utf-8")
+        self.css_provider.load_from_data(css)
+
+    def clear_input(self):
+        self.entry.set_text("")
+        self.entry.set_position(-1)
+        GLib.idle_add(self.focus_entry)
+
+    def focus_entry(self):
+        self.entry.grab_focus()
+        return False
+
+    def refresh_history(self):
+        for row in self.history_listbox.get_children():
+            self.history_listbox.remove(row)
+        for item in self.history[:MAX_HISTORY]:
+            lbl = Gtk.Label(label=item, xalign=1.0)
+            lbl.set_margin_top(4)
+            lbl.set_margin_bottom(4)
+            lbl.set_margin_start(6)
+            lbl.set_margin_end(6)
+            self.history_listbox.add(lbl)
+        self.history_listbox.show_all()
+
+    def on_clear_history(self, _btn):
+        self.history.clear()
+        self.refresh_history()
+        self.save_state()
+        self.focus_entry()
+
+    def on_history_toggled(self, btn):
+        self.history_panel.set_visible(btn.get_active())
+        self.focus_entry()
+
+    def on_history_activated(self, _box, row):
+        lbl = row.get_child()
+        if lbl and "=" in lbl.get_text():
+            result = lbl.get_text().split("=", 1)[1].strip()
+            self.entry.set_text(result)
+            self.entry.set_position(-1)
+            self.focus_entry()
+
+    def on_theme_changed(self, combo):
+        mode = combo.get_active_id() or "system"
+        self.state["theme"] = mode
+        self.apply_styles()
+        self.save_state()
+        self.focus_entry()
+
+    def on_display_font_changed(self, spin):
+        self.state["display_font_size"] = _clamp_int(
+            spin.get_value(),
+            DEFAULT_DISPLAY_FONT_SIZE,
+            MIN_DISPLAY_FONT_SIZE,
+            MAX_DISPLAY_FONT_SIZE,
+        )
+        self.apply_styles()
+        self.save_state()
+
+    def on_button_font_changed(self, spin):
+        self.state["button_font_size"] = _clamp_int(
+            spin.get_value(),
+            DEFAULT_BUTTON_FONT_SIZE,
+            MIN_BUTTON_FONT_SIZE,
+            MAX_BUTTON_FONT_SIZE,
+        )
+        self.apply_styles()
+        self.save_state()
+
+    def on_remember_toggled(self, btn):
+        self.state["remember_history"] = btn.get_active()
+        if not self.state["remember_history"]:
+            self.history.clear()
+            self.refresh_history()
+        self.save_state()
+        self.focus_entry()
+
+    def on_button_clicked(self, _btn, label: str):
+        if label == "C":
+            self.clear_input()
+            return
+        if label == "⌫":
+            text = self.entry.get_text()
+            self.entry.set_text(text[:-1])
+            self.entry.set_position(-1)
+            self.focus_entry()
+            return
+        if label == "=":
+            self.on_evaluate(self.entry)
+            return
+        self.entry.set_text(self.entry.get_text() + label)
+        self.entry.set_position(-1)
+        self.focus_entry()
+
+    def on_evaluate(self, _entry):
+        expr = self.entry.get_text().strip()
+        if not expr:
+            self.clear_input()
+            return
+        try:
+            result = safe_eval(expr)
+        except Exception:
+            self.entry.set_text("Error")
+            self.entry.set_position(-1)
+            self.focus_entry()
+            return
+
+        record = f"{expr} = {result}"
+        self.history.insert(0, record)
+        del self.history[MAX_HISTORY:]
+        self.refresh_history()
+        if self.state["remember_history"]:
+            self.save_state()
+
+        self.entry.set_text(result)
+        self.entry.set_position(-1)
+        self.focus_entry()
+
+    def on_entry_key_press(self, _entry, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.clear_input()
+            return True
+        return False
+
+    def on_window_key_press(self, _win, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.clear_input()
+            return True
+        return False
+
+
+class CalculatorApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="io.github.triqstr.wardcalc")
+
+    def do_activate(self):
+        win = self.props.active_window or CalculatorWindow(self)
+        win.history_panel.set_visible(False)
+        win.show_all()
+        win.history_panel.set_visible(False)
+        win.clear_input()
+
+
+if __name__ == "__main__":
+    CalculatorApp().run()
