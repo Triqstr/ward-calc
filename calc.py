@@ -14,7 +14,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 REPO_OWNER = "Triqstr"
 REPO_NAME = "ward-calc"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
@@ -23,6 +23,14 @@ UPDATE_TIMEOUT_SECONDS = 8
 
 CONFIG_PATH = Path.home() / ".config" / "ward-calc" / "state.json"
 MAX_HISTORY = 15
+
+DEFAULT_DISPLAY_FONT_SIZE = 28
+MIN_DISPLAY_FONT_SIZE = 14
+MAX_DISPLAY_FONT_SIZE = 72
+
+DEFAULT_BUTTON_FONT_SIZE = 16
+MIN_BUTTON_FONT_SIZE = 10
+MAX_BUTTON_FONT_SIZE = 40
 
 BIN_OPS = {
     ast.Add: operator.add,
@@ -66,12 +74,20 @@ def safe_eval(expr: str) -> str:
         if isinstance(node, ast.BinOp) and type(node.op) in BIN_OPS:
             left = _eval(node.left)
             right = _eval(node.right)
-            if isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0:
+            if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)) and right == 0:
                 raise ZeroDivisionError("Division by zero")
             return BIN_OPS[type(node.op)](left, right)
         raise ValueError("Unsupported expression")
 
     return format_number(_eval(tree))
+
+
+def _clamp_int(value, default: int, low: int, high: int) -> int:
+    try:
+        num = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, num))
 
 
 class CalculatorWindow(Gtk.ApplicationWindow):
@@ -83,6 +99,8 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         self.state = self.load_state()
         self.history = list(self.state["history"]) if self.state["remember_history"] else []
         self.release_url = RELEASES_PAGE_URL
+        self.release_tag = ""
+        self.release_notes = None
         self.checking_updates = False
         self.update_status_label = None
         self.check_updates_btn = None
@@ -95,12 +113,18 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         )
 
         self.build_ui()
-        self.apply_theme(self.state["theme"])
+        self.apply_styles()
         self.refresh_history()
         self.clear_input()
 
     def load_state(self) -> dict:
-        default = {"theme": "system", "remember_history": False, "history": []}
+        default = {
+            "theme": "system",
+            "remember_history": False,
+            "history": [],
+            "display_font_size": DEFAULT_DISPLAY_FONT_SIZE,
+            "button_font_size": DEFAULT_BUTTON_FONT_SIZE,
+        }
         try:
             data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             theme = data.get("theme", "system")
@@ -110,10 +134,24 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             hist = data.get("history", [])
             if not isinstance(hist, list):
                 hist = []
+            display_size = _clamp_int(
+                data.get("display_font_size", DEFAULT_DISPLAY_FONT_SIZE),
+                DEFAULT_DISPLAY_FONT_SIZE,
+                MIN_DISPLAY_FONT_SIZE,
+                MAX_DISPLAY_FONT_SIZE,
+            )
+            button_size = _clamp_int(
+                data.get("button_font_size", DEFAULT_BUTTON_FONT_SIZE),
+                DEFAULT_BUTTON_FONT_SIZE,
+                MIN_BUTTON_FONT_SIZE,
+                MAX_BUTTON_FONT_SIZE,
+            )
             return {
                 "theme": theme,
                 "remember_history": remember,
                 "history": [str(item) for item in hist[:MAX_HISTORY]],
+                "display_font_size": display_size,
+                "button_font_size": button_size,
             }
         except Exception:
             return default
@@ -124,6 +162,8 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             "theme": self.state["theme"],
             "remember_history": self.state["remember_history"],
             "history": self.history[:MAX_HISTORY] if self.state["remember_history"] else [],
+            "display_font_size": self.state["display_font_size"],
+            "button_font_size": self.state["button_font_size"],
         }
         CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -150,6 +190,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         self.entry = Gtk.Entry()
         self.entry.set_alignment(1.0)
         self.entry.set_placeholder_text("")
+        self.entry.get_style_context().add_class("calc-display")
         self.entry.connect("activate", self.on_evaluate)
         self.entry.connect("key-press-event", self.on_entry_key_press)
         left.pack_start(self.entry, False, False, 0)
@@ -166,6 +207,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         ]
         for label, col, row in buttons:
             btn = Gtk.Button(label=label)
+            btn.get_style_context().add_class("calc-button")
             btn.connect("clicked", self.on_button_clicked, label)
             grid.attach(btn, col, row, 1, 1)
 
@@ -201,6 +243,26 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         theme_combo.connect("changed", self.on_theme_changed)
         box.pack_start(theme_combo, False, False, 0)
 
+        display_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        display_row.pack_start(Gtk.Label(label="Display font (px)", xalign=0), True, True, 0)
+        display_spin = Gtk.SpinButton.new_with_range(
+            MIN_DISPLAY_FONT_SIZE, MAX_DISPLAY_FONT_SIZE, 2
+        )
+        display_spin.set_value(self.state["display_font_size"])
+        display_spin.connect("value-changed", self.on_display_font_changed)
+        display_row.pack_end(display_spin, False, False, 0)
+        box.pack_start(display_row, False, False, 0)
+
+        button_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        button_row.pack_start(Gtk.Label(label="Button font (px)", xalign=0), True, True, 0)
+        button_spin = Gtk.SpinButton.new_with_range(
+            MIN_BUTTON_FONT_SIZE, MAX_BUTTON_FONT_SIZE, 1
+        )
+        button_spin.set_value(self.state["button_font_size"])
+        button_spin.connect("value-changed", self.on_button_font_changed)
+        button_row.pack_end(button_spin, False, False, 0)
+        box.pack_start(button_row, False, False, 0)
+
         remember_switch = Gtk.CheckButton(label="Remember history between runs")
         remember_switch.set_active(self.state["remember_history"])
         remember_switch.connect("toggled", self.on_remember_toggled)
@@ -215,6 +277,10 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         self.check_updates_btn = Gtk.Button(label="Check for Updates")
         self.check_updates_btn.connect("clicked", self.on_check_updates_clicked)
         box.pack_start(self.check_updates_btn, False, False, 0)
+
+        whats_new_btn = Gtk.Button(label="What's New")
+        whats_new_btn.connect("clicked", self.on_whats_new_clicked)
+        box.pack_start(whats_new_btn, False, False, 0)
 
         open_releases_btn = Gtk.Button(label="Open Releases Page")
         open_releases_btn.connect("clicked", self.on_open_releases_clicked)
@@ -259,8 +325,15 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 payload = json.loads(resp.read().decode("utf-8"))
             tag = str(payload.get("tag_name") or "").strip()
             html_url = str(payload.get("html_url") or RELEASES_PAGE_URL).strip()
+            body = str(payload.get("body") or "").strip()
             if not tag:
-                GLib.idle_add(self._finish_update_check, "No release tag found.", RELEASES_PAGE_URL)
+                GLib.idle_add(
+                    self._finish_update_check,
+                    "No release tag found.",
+                    RELEASES_PAGE_URL,
+                    "",
+                    None,
+                )
                 return
 
             remote_ver = parse_version(tag)
@@ -271,7 +344,8 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 msg = f"You are up to date ({APP_VERSION})."
             else:
                 msg = f"Running newer build ({APP_VERSION} vs {tag})."
-            GLib.idle_add(self._finish_update_check, msg, html_url)
+            notes = body if body else "No release notes provided for this version."
+            GLib.idle_add(self._finish_update_check, msg, html_url, tag, notes)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 msg = "No published releases found yet."
@@ -279,21 +353,72 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 msg = "GitHub rate limit reached. Try again later."
             else:
                 msg = f"Update check failed (HTTP {exc.code})."
-            GLib.idle_add(self._finish_update_check, msg, RELEASES_PAGE_URL)
+            GLib.idle_add(self._finish_update_check, msg, RELEASES_PAGE_URL, "", None)
         except Exception:
             GLib.idle_add(
                 self._finish_update_check,
                 "Could not reach GitHub. Check connection.",
                 RELEASES_PAGE_URL,
+                "",
+                None,
             )
 
-    def _finish_update_check(self, message: str, url: str):
+    def _finish_update_check(self, message: str, url: str, tag: str, notes: str | None):
         self.checking_updates = False
         self.release_url = url or RELEASES_PAGE_URL
+        if tag:
+            self.release_tag = tag
+        if notes is not None:
+            self.release_notes = notes
         if self.check_updates_btn is not None:
             self.check_updates_btn.set_sensitive(True)
         self.set_update_status(message)
         return False
+
+    def on_whats_new_clicked(self, _btn):
+        if self.release_notes is None:
+            title = f"What's New (v{APP_VERSION})"
+            body = "Release notes have not been fetched yet. Click Check for Updates first, or open the Releases page."
+        else:
+            version_label = self.release_tag or f"v{APP_VERSION}"
+            title = f"What's New in {version_label}"
+            body = self.release_notes
+
+        dialog = Gtk.Dialog(
+            title=title,
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
+        )
+        dialog.set_default_size(460, 300)
+        dialog.add_button("Open Releases Page", Gtk.ResponseType.APPLY)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+
+        content = dialog.get_content_area()
+        content.set_border_width(10)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_hexpand(True)
+        scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+
+        text_view = Gtk.TextView()
+        text_view.set_editable(False)
+        text_view.set_cursor_visible(False)
+        text_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        text_view.set_top_margin(6)
+        text_view.set_bottom_margin(6)
+        text_view.set_left_margin(8)
+        text_view.set_right_margin(8)
+        text_view.get_buffer().set_text(body)
+
+        scroller.add(text_view)
+        content.pack_start(scroller, True, True, 0)
+        dialog.show_all()
+
+        response = dialog.run()
+        dialog.destroy()
+        if response == Gtk.ResponseType.APPLY:
+            self.on_open_releases_clicked(None)
 
     def on_open_releases_clicked(self, _btn):
         target = self.release_url or RELEASES_PAGE_URL
@@ -304,139 +429,3 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception:
                 self.set_update_status("Could not open browser automatically.")
-
-    def apply_theme(self, mode: str):
-        settings = Gtk.Settings.get_default()
-        if mode == "dark":
-            settings.set_property("gtk-application-prefer-dark-theme", True)
-            css = b"window, entry, button, list { background-color: #1e1e22; color: #f1f1f4; }"
-        elif mode == "light":
-            settings.set_property("gtk-application-prefer-dark-theme", False)
-            css = b"window, entry, button, list { background-color: #f6f7f9; color: #16181d; }"
-        else:
-            settings.set_property("gtk-application-prefer-dark-theme", False)
-            css = b""
-        self.css_provider.load_from_data(css)
-
-    def clear_input(self):
-        self.entry.set_text("")
-        self.entry.set_position(-1)
-        GLib.idle_add(self.focus_entry)
-
-    def focus_entry(self):
-        self.entry.grab_focus()
-        return False
-
-    def refresh_history(self):
-        for row in self.history_listbox.get_children():
-            self.history_listbox.remove(row)
-        for item in self.history[:MAX_HISTORY]:
-            lbl = Gtk.Label(label=item, xalign=1.0)
-            lbl.set_margin_top(4)
-            lbl.set_margin_bottom(4)
-            lbl.set_margin_start(6)
-            lbl.set_margin_end(6)
-            self.history_listbox.add(lbl)
-        self.history_listbox.show_all()
-
-    def on_clear_history(self, _btn):
-        self.history.clear()
-        self.refresh_history()
-        self.save_state()
-        self.focus_entry()
-
-    def on_history_toggled(self, btn):
-        self.history_panel.set_visible(btn.get_active())
-        self.focus_entry()
-
-    def on_history_activated(self, _box, row):
-        lbl = row.get_child()
-        if lbl and "=" in lbl.get_text():
-            result = lbl.get_text().split("=", 1)[1].strip()
-            self.entry.set_text(result)
-            self.entry.set_position(-1)
-            self.focus_entry()
-
-    def on_theme_changed(self, combo):
-        mode = combo.get_active_id() or "system"
-        self.state["theme"] = mode
-        self.apply_theme(mode)
-        self.save_state()
-        self.focus_entry()
-
-    def on_remember_toggled(self, btn):
-        self.state["remember_history"] = btn.get_active()
-        if not self.state["remember_history"]:
-            self.history.clear()
-            self.refresh_history()
-        self.save_state()
-        self.focus_entry()
-
-    def on_button_clicked(self, _btn, label: str):
-        if label == "C":
-            self.clear_input()
-            return
-        if label == "⌫":
-            text = self.entry.get_text()
-            self.entry.set_text(text[:-1])
-            self.entry.set_position(-1)
-            self.focus_entry()
-            return
-        if label == "=":
-            self.on_evaluate(self.entry)
-            return
-        self.entry.set_text(self.entry.get_text() + label)
-        self.entry.set_position(-1)
-        self.focus_entry()
-
-    def on_evaluate(self, _entry):
-        expr = self.entry.get_text().strip()
-        if not expr:
-            self.clear_input()
-            return
-        try:
-            result = safe_eval(expr)
-        except Exception:
-            self.entry.set_text("Error")
-            self.entry.set_position(-1)
-            self.focus_entry()
-            return
-
-        record = f"{expr} = {result}"
-        self.history.insert(0, record)
-        del self.history[MAX_HISTORY:]
-        self.refresh_history()
-        if self.state["remember_history"]:
-            self.save_state()
-
-        self.entry.set_text(result)
-        self.entry.set_position(-1)
-        self.focus_entry()
-
-    def on_entry_key_press(self, _entry, event):
-        if event.keyval == Gdk.KEY_Escape:
-            self.clear_input()
-            return True
-        return False
-
-    def on_window_key_press(self, _win, event):
-        if event.keyval == Gdk.KEY_Escape:
-            self.clear_input()
-            return True
-        return False
-
-
-class CalculatorApp(Gtk.Application):
-    def __init__(self):
-        super().__init__(application_id="io.github.triqstr.wardcalc")
-
-    def do_activate(self):
-        win = self.props.active_window or CalculatorWindow(self)
-        win.history_panel.set_visible(False)
-        win.show_all()
-        win.history_panel.set_visible(False)
-        win.clear_input()
-
-
-if __name__ == "__main__":
-    CalculatorApp().run()
