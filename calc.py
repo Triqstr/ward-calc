@@ -1,4 +1,3 @@
-cat <<'EOF' > ~/Projects/Calculator/calc.py
 #!/usr/bin/env python3
 import ast
 import json
@@ -324,5 +323,3 @@ class CalculatorApp(Gtk.Application):
 
 if __name__ == "__main__":
     CalculatorApp().run()
-EOF
-chmod +x ~/Projects/Calculator/calc.py
