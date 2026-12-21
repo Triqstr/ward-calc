@@ -7,6 +7,17 @@ A lightweight GTK 3 desktop calculator for Debian Linux written in Python.
 - Toggleable **History** panel holding up to 15 calculations
 - **Settings** gear with a **Remember history between runs** toggle (off by default)
 - Auto-focus on the input box so you can mix typing and button clicks, plus `Enter` to calculate and `Escape` to clear
+## Checking for Updates
+
+Starting in **v1.0.4**, `ward-calc` includes a built-in update checker inside the **Settings** (gear icon) menu:
+
+- **Check for Updates:** Checks the latest GitHub release in the background and compares it against the installed version.
+- **Open Releases Page:** Opens the release page in your default browser so you can download the latest `.deb` package if an update is available.
+
+To install a newer `.deb` release after downloading it:
+
+```bash
+sudo apt install -y ~/Downloads/ward-calc_X.X.X_all.deb
 
 ## Dependencies
 ```bash
