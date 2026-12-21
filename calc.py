@@ -3,11 +3,23 @@ import ast
 import json
 import operator
 from pathlib import Path
+import re
+import subprocess
+import threading
+import urllib.error
+import urllib.request
 import gi
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
+
+APP_VERSION = "1.0.4"
+REPO_OWNER = "Triqstr"
+REPO_NAME = "ward-calc"
+LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+RELEASES_PAGE_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+UPDATE_TIMEOUT_SECONDS = 8
 
 CONFIG_PATH = Path.home() / ".config" / "ward-calc" / "state.json"
 MAX_HISTORY = 15
@@ -25,6 +37,11 @@ UNARY_OPS = {
     ast.UAdd: operator.pos,
     ast.USub: operator.neg,
 }
+
+
+def parse_version(tag: str) -> tuple[int, ...]:
+    parts = re.findall(r"\d+", tag or "")
+    return tuple(int(p) for p in parts) if parts else (0,)
 
 
 def format_number(value: float | int) -> str:
@@ -65,6 +82,11 @@ class CalculatorWindow(Gtk.ApplicationWindow):
 
         self.state = self.load_state()
         self.history = list(self.state["history"]) if self.state["remember_history"] else []
+        self.release_url = RELEASES_PAGE_URL
+        self.checking_updates = False
+        self.update_status_label = None
+        self.check_updates_btn = None
+
         self.css_provider = Gtk.CssProvider()
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(),
@@ -184,9 +206,104 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         remember_switch.connect("toggled", self.on_remember_toggled)
         box.pack_start(remember_switch, False, False, 0)
 
+        box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        version_lbl = Gtk.Label(label=f"Version {APP_VERSION}", xalign=0)
+        version_lbl.set_sensitive(False)
+        box.pack_start(version_lbl, False, False, 0)
+
+        self.check_updates_btn = Gtk.Button(label="Check for Updates")
+        self.check_updates_btn.connect("clicked", self.on_check_updates_clicked)
+        box.pack_start(self.check_updates_btn, False, False, 0)
+
+        open_releases_btn = Gtk.Button(label="Open Releases Page")
+        open_releases_btn.connect("clicked", self.on_open_releases_clicked)
+        box.pack_start(open_releases_btn, False, False, 0)
+
+        self.update_status_label = Gtk.Label(label="", xalign=0)
+        self.update_status_label.set_line_wrap(True)
+        self.update_status_label.set_max_width_chars(30)
+        self.update_status_label.set_no_show_all(True)
+        box.pack_start(self.update_status_label, False, False, 0)
+
         pop.add(box)
         box.show_all()
+        self.update_status_label.hide()
         return pop
+
+    def set_update_status(self, message: str):
+        if self.update_status_label is None:
+            return
+        self.update_status_label.set_text(message)
+        self.update_status_label.set_visible(bool(message))
+
+    def on_check_updates_clicked(self, _btn):
+        if self.checking_updates:
+            return
+        self.checking_updates = True
+        if self.check_updates_btn is not None:
+            self.check_updates_btn.set_sensitive(False)
+        self.set_update_status("Checking GitHub releases...")
+        threading.Thread(target=self._fetch_latest_release, daemon=True).start()
+
+    def _fetch_latest_release(self):
+        req = urllib.request.Request(
+            LATEST_RELEASE_API,
+            headers={
+                "User-Agent": f"{REPO_NAME}/{APP_VERSION}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=UPDATE_TIMEOUT_SECONDS) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            tag = str(payload.get("tag_name") or "").strip()
+            html_url = str(payload.get("html_url") or RELEASES_PAGE_URL).strip()
+            if not tag:
+                GLib.idle_add(self._finish_update_check, "No release tag found.", RELEASES_PAGE_URL)
+                return
+
+            remote_ver = parse_version(tag)
+            local_ver = parse_version(APP_VERSION)
+            if remote_ver > local_ver:
+                msg = f"Update available: {tag} (current {APP_VERSION})"
+            elif remote_ver == local_ver:
+                msg = f"You are up to date ({APP_VERSION})."
+            else:
+                msg = f"Running newer build ({APP_VERSION} vs {tag})."
+            GLib.idle_add(self._finish_update_check, msg, html_url)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                msg = "No published releases found yet."
+            elif exc.code == 403:
+                msg = "GitHub rate limit reached. Try again later."
+            else:
+                msg = f"Update check failed (HTTP {exc.code})."
+            GLib.idle_add(self._finish_update_check, msg, RELEASES_PAGE_URL)
+        except Exception:
+            GLib.idle_add(
+                self._finish_update_check,
+                "Could not reach GitHub. Check connection.",
+                RELEASES_PAGE_URL,
+            )
+
+    def _finish_update_check(self, message: str, url: str):
+        self.checking_updates = False
+        self.release_url = url or RELEASES_PAGE_URL
+        if self.check_updates_btn is not None:
+            self.check_updates_btn.set_sensitive(True)
+        self.set_update_status(message)
+        return False
+
+    def on_open_releases_clicked(self, _btn):
+        target = self.release_url or RELEASES_PAGE_URL
+        try:
+            Gtk.show_uri_on_window(self, target, Gdk.CURRENT_TIME)
+        except Exception:
+            try:
+                subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                self.set_update_status("Could not open browser automatically.")
 
     def apply_theme(self, mode: str):
         settings = Gtk.Settings.get_default()
