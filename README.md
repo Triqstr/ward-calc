@@ -1,5 +1,7 @@
 # Ward Calc
 
+> **Alpha.** The main features work and the author uses it almost daily, but nobody else has tested it yet, so expect bugs and changes. Double-check any answer that matters, especially with very long or very large numbers.
+
 A lightweight GTK 3 desktop calculator for Debian Linux written in Python.
 
 ## Features
@@ -18,6 +20,7 @@ To install a newer `.deb` release after downloading it:
 
 ```bash
 sudo apt install -y ~/Downloads/ward-calc_X.X.X_all.deb
+```
 
 ## Dependencies
 ```bash
@@ -74,6 +77,27 @@ sudo apt install -y "${PKG_DIR}.deb"
 ```bash
 sudo apt remove ward-calc
 ```
+
+## Project status
+
+Ward Calc is **alpha**. That means it works for its author, but nobody else has tried it yet. The version number is already above 1.0, but that does not mean the app is stable.
+
+Goals before calling it stable:
+- Other people have installed it and used it without serious problems.
+- Automated tests check the math before each release.
+- Settings and saved history keep working after an update.
+
+**Backing up your data:** once you change a setting, the app keeps your settings in one small file, `~/.config/ward-calc/state.json`. Your history is in it too, but only if you turned on **Remember history between runs**. To make a copy:
+
+```bash
+cp ~/.config/ward-calc/state.json ~/ward-calc-backup.json
+```
+
+**Reporting bugs:** open an issue at https://github.com/Triqstr/ward-calc/issues. Include what you typed, what you expected and what you got.
+
+## How this was made
+
+I am not a programmer by background. The code was written with the help of an AI assistant (Claude, by Anthropic). I direct the design and test the app. Bug reports and code reviews are welcome.
 
 ## License
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
