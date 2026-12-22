@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import ast
 import json
+import math
 import operator
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.0.6"
+APP_VERSION = "1.0.7"
 REPO_OWNER = "Triqstr"
 REPO_NAME = "ward-calc"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
@@ -23,6 +24,12 @@ UPDATE_TIMEOUT_SECONDS = 8
 
 CONFIG_PATH = Path.home() / ".config" / "ward-calc" / "state.json"
 MAX_HISTORY = 15
+ERROR_TEXT = "Error"
+OPERATOR_CHARS = "+-*/%^×÷"
+
+# Whole-number powers bigger than this many bits (about 3,900 digits) are refused,
+# because working them out could freeze the window.
+MAX_POWER_BITS = 13000
 
 DEFAULT_DISPLAY_FONT_SIZE = 28
 MIN_DISPLAY_FONT_SIZE = 14
@@ -32,20 +39,6 @@ DEFAULT_BUTTON_FONT_SIZE = 16
 MIN_BUTTON_FONT_SIZE = 10
 MAX_BUTTON_FONT_SIZE = 40
 
-BIN_OPS = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.Div: operator.truediv,
-    ast.FloorDiv: operator.floordiv,
-    ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
-}
-UNARY_OPS = {
-    ast.UAdd: operator.pos,
-    ast.USub: operator.neg,
-}
-
 
 def parse_version(tag: str) -> tuple[int, ...]:
     parts = re.findall(r"\d+", tag or "")
@@ -54,14 +47,50 @@ def parse_version(tag: str) -> tuple[int, ...]:
 
 def format_number(value: float | int) -> str:
     if isinstance(value, float):
-        if value.is_integer():
+        if not math.isfinite(value):
+            raise OverflowError("Result is too large")
+        if value.is_integer() and abs(value) < 1e15:
             return str(int(value))
-        return f"{value:.12g}"
+        return f"{value:.15g}"
     return str(value)
+
+
+def safe_pow(left, right):
+    if isinstance(left, int) and isinstance(right, int) and right > 0 and abs(left) > 1:
+        if left.bit_length() * right > MAX_POWER_BITS:
+            raise OverflowError("Power is too large")
+    result = operator.pow(left, right)
+    if isinstance(result, complex):
+        raise ValueError("Result is not a real number")
+    return result
+
+
+def safe_div(left, right):
+    # Whole numbers that divide evenly stay exact, however long they are.
+    if isinstance(left, int) and isinstance(right, int) and left % right == 0:
+        return left // right
+    return operator.truediv(left, right)
+
+
+BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: safe_div,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: safe_pow,
+}
+UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
 
 
 def safe_eval(expr: str) -> str:
     cleaned = expr.replace("^", "**").replace("×", "*").replace("÷", "/")
+    # Drop leading zeros (007 -> 7), which Python does not accept.
+    cleaned = re.sub(r"(?<![\w.])0+(?=\d)", "", cleaned)
     tree = ast.parse(cleaned, mode="eval")
 
     def _eval(node):
@@ -98,6 +127,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
 
         self.state = self.load_state()
         self.history = list(self.state["history"]) if self.state["remember_history"] else []
+        self.showing_result = False
         self.release_url = RELEASES_PAGE_URL
         self.release_tag = ""
         self.release_notes = None
@@ -192,6 +222,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         self.entry.set_placeholder_text("")
         self.entry.get_style_context().add_class("calc-display")
         self.entry.connect("activate", self.on_evaluate)
+        self.entry.connect("changed", self.on_entry_changed)
         self.entry.connect("key-press-event", self.on_entry_key_press)
         left.pack_start(self.entry, False, False, 0)
 
@@ -429,6 +460,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
                 subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except Exception:
                 self.set_update_status("Could not open browser automatically.")
+
     def apply_styles(self):
         mode = self.state["theme"]
         settings = Gtk.Settings.get_default()
@@ -457,8 +489,23 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         GLib.idle_add(self.focus_entry)
 
     def focus_entry(self):
-        self.entry.grab_focus()
+        # Plain grab_focus() selects all the text, so the next key would replace it.
+        self.entry.grab_focus_without_selecting()
         return False
+
+    def show_result(self, text: str):
+        # Select the result so typing a number starts fresh and Ctrl+C copies it.
+        self.entry.set_text(text)
+        self.entry.grab_focus()
+        self.entry.select_region(0, -1)
+        self.showing_result = True
+
+    def on_entry_changed(self, _entry):
+        self.showing_result = False
+
+    def result_is_selected(self) -> bool:
+        bounds = self.entry.get_selection_bounds()
+        return self.showing_result and bool(bounds) and bounds == (0, self.entry.get_text_length())
 
     def refresh_history(self):
         for row in self.history_listbox.get_children():
@@ -486,9 +533,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         lbl = row.get_child()
         if lbl and "=" in lbl.get_text():
             result = lbl.get_text().split("=", 1)[1].strip()
-            self.entry.set_text(result)
-            self.entry.set_position(-1)
-            self.focus_entry()
+            self.show_result(result)
 
     def on_theme_changed(self, combo):
         mode = combo.get_active_id() or "system"
@@ -531,14 +576,18 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             return
         if label == "⌫":
             text = self.entry.get_text()
-            self.entry.set_text(text[:-1])
+            self.entry.set_text("" if text == ERROR_TEXT else text[:-1])
             self.entry.set_position(-1)
             self.focus_entry()
             return
         if label == "=":
             self.on_evaluate(self.entry)
             return
-        self.entry.set_text(self.entry.get_text() + label)
+        text = self.entry.get_text()
+        # After an error, or a new number after a result, start fresh.
+        if text == ERROR_TEXT or (self.result_is_selected() and label not in OPERATOR_CHARS + ")"):
+            text = ""
+        self.entry.set_text(text + label)
         self.entry.set_position(-1)
         self.focus_entry()
 
@@ -550,9 +599,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         try:
             result = safe_eval(expr)
         except Exception:
-            self.entry.set_text("Error")
-            self.entry.set_position(-1)
-            self.focus_entry()
+            self.show_result(ERROR_TEXT)
             return
 
         record = f"{expr} = {result}"
@@ -562,14 +609,17 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         if self.state["remember_history"]:
             self.save_state()
 
-        self.entry.set_text(result)
-        self.entry.set_position(-1)
-        self.focus_entry()
+        self.show_result(result)
 
     def on_entry_key_press(self, _entry, event):
         if event.keyval == Gdk.KEY_Escape:
             self.clear_input()
             return True
+        # Typing an operator after a result carries on from that result.
+        code = Gdk.keyval_to_unicode(event.keyval)
+        if code and chr(code) in OPERATOR_CHARS and self.result_is_selected():
+            if self.entry.get_text() != ERROR_TEXT:
+                self.entry.set_position(-1)
         return False
 
     def on_window_key_press(self, _win, event):
