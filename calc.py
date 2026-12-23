@@ -15,10 +15,11 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.0.7"
+APP_VERSION = "1.0.8"
 REPO_OWNER = "Triqstr"
 REPO_NAME = "ward-calc"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
+DONATE_URL = "https://ko-fi.com/futureflow"
 RELEASES_PAGE_URL = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest"
 UPDATE_TIMEOUT_SECONDS = 8
 
@@ -317,6 +318,11 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         open_releases_btn.connect("clicked", self.on_open_releases_clicked)
         box.pack_start(open_releases_btn, False, False, 0)
 
+        donate_btn = Gtk.Button(label="♥ Donate")
+        donate_btn.set_tooltip_text(f"Support Ward Calc: opens {DONATE_URL} in your web browser")
+        donate_btn.connect("clicked", self.on_donate_clicked)
+        box.pack_start(donate_btn, False, False, 0)
+
         self.update_status_label = Gtk.Label(label="", xalign=0)
         self.update_status_label.set_line_wrap(True)
         self.update_status_label.set_max_width_chars(30)
@@ -452,7 +458,12 @@ class CalculatorWindow(Gtk.ApplicationWindow):
             self.on_open_releases_clicked(None)
 
     def on_open_releases_clicked(self, _btn):
-        target = self.release_url or RELEASES_PAGE_URL
+        self.open_in_browser(self.release_url or RELEASES_PAGE_URL)
+
+    def on_donate_clicked(self, _btn):
+        self.open_in_browser(DONATE_URL)
+
+    def open_in_browser(self, target: str):
         try:
             Gtk.show_uri_on_window(self, target, Gdk.CURRENT_TIME)
         except Exception:

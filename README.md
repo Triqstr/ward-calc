@@ -95,6 +95,10 @@ cp ~/.config/ward-calc/state.json ~/ward-calc-backup.json
 
 **Reporting bugs:** open an issue at https://github.com/Triqstr/ward-calc/issues. Include what you typed, what you expected and what you got.
 
+## Support Ward Calc
+
+Ward Calc is free. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/futureflow). There is also a **♥ Donate** button in the **Settings** (gear icon) menu.
+
 ## How this was made
 
 I am not a programmer by background. The code was written with the help of an AI assistant (Claude, by Anthropic). I direct the design and test the app. Bug reports and code reviews are welcome.
