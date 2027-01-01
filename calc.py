@@ -15,7 +15,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-APP_VERSION = "1.0.8"
+APP_VERSION = "1.0.9"
 APP_NAME = "Ward's Calculator"
 REPO_OWNER = "Triqstr"
 REPO_NAME = "ward-calc"
