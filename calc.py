@@ -16,6 +16,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 APP_VERSION = "1.0.8"
+APP_NAME = "Ward's Calculator"
 REPO_OWNER = "Triqstr"
 REPO_NAME = "ward-calc"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest"
@@ -122,7 +123,7 @@ def _clamp_int(value, default: int, low: int, high: int) -> int:
 
 class CalculatorWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Calculator")
+        super().__init__(application=app, title=APP_NAME)
         self.set_default_size(420, 480)
         self.set_border_width(8)
 
@@ -199,7 +200,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         CONFIG_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def build_ui(self):
-        header = Gtk.HeaderBar(title="Calculator", show_close_button=True)
+        header = Gtk.HeaderBar(title=APP_NAME, show_close_button=True)
         self.set_titlebar(header)
 
         self.history_toggle = Gtk.ToggleButton(label="History")
@@ -319,7 +320,7 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         box.pack_start(open_releases_btn, False, False, 0)
 
         donate_btn = Gtk.Button(label="♥ Donate")
-        donate_btn.set_tooltip_text(f"Support Ward Calc: opens {DONATE_URL} in your web browser")
+        donate_btn.set_tooltip_text(f"Support {APP_NAME}: opens {DONATE_URL} in your web browser")
         donate_btn.connect("clicked", self.on_donate_clicked)
         box.pack_start(donate_btn, False, False, 0)
 

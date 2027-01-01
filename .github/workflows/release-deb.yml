@@ -46,7 +46,7 @@ jobs:
           cat <<DESKTOP > "$PKG_DIR/usr/share/applications/ward-calc.desktop"
           [Desktop Entry]
           Type=Application
-          Name=Calculator
+          Name=Ward's Calculator
           Comment=GTK 3 calculator with light/dark mode and 15-item history
           Exec=/usr/bin/ward-calc
           Icon=accessories-calculator

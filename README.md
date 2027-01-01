@@ -1,4 +1,4 @@
-# Ward Calc
+# Ward's Calculator
 
 > **Alpha.** The main features work and the author uses it almost daily, but nobody else has tested it yet, so expect bugs and changes. Double-check any answer that matters, especially with very long or very large numbers.
 
@@ -60,7 +60,7 @@ CONTROL
 cat <<DESKTOP > "$PKG_DIR/usr/share/applications/ward-calc.desktop"
 [Desktop Entry]
 Type=Application
-Name=Calculator
+Name=Ward's Calculator
 Comment=GTK 3 calculator with light/dark mode and 15-item history
 Exec=/usr/bin/ward-calc
 Icon=accessories-calculator
@@ -80,7 +80,7 @@ sudo apt remove ward-calc
 
 ## Project status
 
-Ward Calc is **alpha**. That means it works for its author, but nobody else has tried it yet. The version number is already above 1.0, but that does not mean the app is stable.
+Ward's Calculator is **alpha**. That means it works for its author, but nobody else has tried it yet. The version number is already above 1.0, but that does not mean the app is stable.
 
 Goals before calling it stable:
 - Other people have installed it and used it without serious problems.
@@ -95,9 +95,9 @@ cp ~/.config/ward-calc/state.json ~/ward-calc-backup.json
 
 **Reporting bugs:** open an issue at https://github.com/Triqstr/ward-calc/issues. Include what you typed, what you expected and what you got.
 
-## Support Ward Calc
+## Support Ward's Calculator
 
-Ward Calc is free. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/futureflow). There is also a **♥ Donate** button in the **Settings** (gear icon) menu.
+Ward's Calculator is free. If it is useful to you, you can support it on [Ko-fi](https://ko-fi.com/futureflow). There is also a **♥ Donate** button in the **Settings** (gear icon) menu.
 
 ## How this was made
 
